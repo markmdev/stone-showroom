@@ -120,7 +120,8 @@ fun writeSheet(choice: Choice, output: OutputStream) {
     val (id, slab, photo, layout) = job
     val sizes = layout.sizes
     val format = DateTimeFormatter.ofPattern("dd MMM yyyy  HH:mm:ss z", Locale.ENGLISH)
-    PdfDocument().use { document ->
+    val document = PdfDocument()
+    try {
         val page = document.startPage(PdfDocument.PageInfo.Builder(842, 595, 1).create())
         try {
             with(page.canvas) {
@@ -170,5 +171,7 @@ fun writeSheet(choice: Choice, output: OutputStream) {
             document.finishPage(page)
         }
         document.writeTo(output)
+    } finally {
+        document.close()
     }
 }

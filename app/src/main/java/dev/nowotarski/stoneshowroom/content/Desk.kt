@@ -212,8 +212,60 @@ private fun Origins(session: Appointment, draft: Draft, ready: Boolean) {
     }
 }
 
+internal class DeskSwitch(private val session: Appointment) {
+    private var pending by mutableStateOf<(() -> Unit)?>(null)
+    val confirming get() = pending != null
+
+    fun request(action: () -> Unit) {
+        if (session.busy || confirming) return
+        if (session.hasDeskEdits) {
+            session.message = ""
+            pending = action
+        } else action()
+    }
+
+    fun keepEditing() {
+        pending = null
+    }
+
+    fun proceed() {
+        val action = pending ?: return
+        pending = null
+        action()
+    }
+
+    fun save() {
+        if (confirming && session.trial != null) session.save(::proceed)
+    }
+}
+
 @Composable
-private fun Jobs(session: Appointment, close: () -> Unit) {
+internal fun ConfirmLayout(
+    session: Appointment, ready: Boolean, canSave: Boolean, detail: String,
+    save: () -> Unit, discard: () -> Unit, keep: () -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(paper).padding(36.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Label(session.draft?.slab.orEmpty().ifBlank { "New job" }, 22, quiet, true)
+        Label("Save this layout?", 35, bold = true)
+        Label(
+            when {
+                session.busy -> "Saving…"
+                session.message.isNotEmpty() -> session.message
+                else -> detail
+            }, 20, quiet
+        )
+        Spacer(Modifier.weight(1f))
+        Action("Save", ready && canSave, true, Modifier.fillMaxWidth(), save)
+        Action("Discard changes", ready, modifier = Modifier.fillMaxWidth(), onClick = discard)
+        Action("Keep editing", ready, modifier = Modifier.fillMaxWidth(), onClick = keep)
+    }
+}
+
+@Composable
+private fun Jobs(session: Appointment, switch: DeskSwitch, close: () -> Unit) {
     BackHandler(onBack = close)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Label("Saved jobs", 32, bold = true, modifier = Modifier.weight(1f))
@@ -225,7 +277,10 @@ private fun Jobs(session: Appointment, close: () -> Unit) {
             val thumbnail by produceState<Bitmap?>(null, job.source) { value = session.thumbnail(job.source) }
             Row(
                 Modifier.fillMaxWidth().clip(shape).background(wash)
-                    .clickable(role = Role.Button) { session.reopen(choice); close() }.padding(16.dp),
+                    .clickable(role = Role.Button) {
+                        close()
+                        switch.request { session.reopen(job.id) }
+                    }.padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.size(176.dp, 92.dp)) {
@@ -262,6 +317,7 @@ fun Desk(session: Appointment, activity: LaunchActivity) {
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf(false) }
     var chooser by remember { mutableStateOf(false) }
+    val switch = remember(session) { DeskSwitch(session) }
     val ready = !session.busy && !opening
     val draft = session.draft
     val saved = session.saved
@@ -270,8 +326,21 @@ fun Desk(session: Appointment, activity: LaunchActivity) {
         Modifier.requiredSize(1160.dp, 660.dp).background(paper).padding(horizontal = 31.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
+        if (switch.confirming) {
+            BackHandler { if (ready) switch.keepEditing() }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(620.dp, 526.dp)) {
+                    ConfirmLayout(
+                        session, ready, canSave = session.trial != null,
+                        detail = draft?.issue?.ifEmpty { "Discard to continue without saving these changes." }.orEmpty(),
+                        save = switch::save, discard = switch::proceed, keep = switch::keepEditing
+                    )
+                }
+            }
+            return@Column
+        }
         if (chooser) {
-            Jobs(session) { chooser = false }
+            Jobs(session, switch) { chooser = false }
             return@Column
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -279,7 +348,7 @@ fun Desk(session: Appointment, activity: LaunchActivity) {
             Label("Stone Showroom", 32, bold = true)
             Label(saved?.let { "Job ${it.job.id}" } ?: "New job", 18, quiet, modifier = Modifier.weight(1f))
             Action("Saved jobs  ${session.choices.size}", ready && session.choices.isNotEmpty()) { chooser = true }
-            Action("Choose slab photo", ready) { activity.choosePhoto() }
+            Action("Choose slab photo", ready) { switch.request(activity::choosePhoto) }
         }
         if (photo != null && draft != null) {
             Row(Modifier.fillMaxWidth().height(448.dp), horizontalArrangement = Arrangement.spacedBy(34.dp)) {
@@ -289,7 +358,7 @@ fun Desk(session: Appointment, activity: LaunchActivity) {
                         draft.layout?.let {
                             val strip = it.sizes.height - maxOf(it.top.back, it.end.back)
                             if (strip.signum() > 0) {
-                                Label("Below cuts   ${draft.unit.format(strip, precision = 4)} ${draft.unit.symbol}", 17, green)
+                                Label("Below cuts   ${draft.unit.format(strip)} ${draft.unit.symbol}", 17, green)
                             }
                         }
                         Label("${photo.width} × ${photo.height} px", 18, quiet)

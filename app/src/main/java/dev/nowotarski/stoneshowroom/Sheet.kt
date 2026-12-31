@@ -202,8 +202,8 @@ fun writeSheet(choice: Choice, photo: Photo, fonts: SheetFonts, output: OutputSt
                 val origin = Paint().apply { color = ink; strokeWidth = 1.1f }
                 drawLine(ox - 6, oy, ox + 6, oy, origin)
                 drawLine(ox, oy - 6, ox, oy + 6, origin)
-                caption(fonts, "0,0     X", ox - 6, oy - 7, 9f, ink, true)
-                arrow(ox + 34, oy - 10, 9f, 90f)
+                caption(fonts, "0,0     X", ox + 4, oy - 7, 9f, ink, true)
+                arrow(ox + 44, oy - 10, 9f, 90f)
                 caption(fonts, "Y", ox - 15, oy + 15, 8f, ink, true)
                 arrow(ox - 12, oy + 24, 8f, 180f)
                 fold(job, photo, RectF(552f, 119f, 808f, 366f))

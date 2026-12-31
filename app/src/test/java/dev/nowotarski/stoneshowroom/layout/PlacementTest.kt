@@ -49,14 +49,32 @@ class PlacementTest {
         val base = Layout(stock, point(0, 0), point(40, 23))
         val corner = base.move(Face.END, point(0, 23))
         assertTrue(corner.clearance >= stock.gap)
-        assertEquals(30.0 + kotlin.math.sqrt(91.0), corner.end.left.toDouble(), 1e-12)
+        assertEquals("39.54, 23", corner.endAt.label())
+        assertThrows(IllegalArgumentException::class.java) {
+            corner.copy(endAt = Origin(Mm("39.539"), Mm("23")))
+        }
         var current = corner
         repeat(100) {
             current = current.move(Face.END, point(0, 0))
             assertTrue(current.clearance >= stock.gap)
-            assertEquals(23.0, current.end.front.toDouble(), 1e-12)
+            assertEquals("39.54, 22.999", current.endAt.label())
             assertEquals(base, current.move(Face.END, base.endAt))
         }
+    }
+
+    @Test fun roundedCornerLimitsStayOutsideTheGapOnBothSides() {
+        val stock = Sizes(Mm("4000"), Mm("1590"), Mm("2600"), Mm("650"), Mm("900"), Mm("10"))
+        val right = Layout(stock, point(0, 0), point(2700, 653)).move(Face.END, point(0, 653))
+        assertEquals("2609.54, 653", right.endAt.label())
+        assertEquals("10", right.clearance.label())
+        val left = Layout(stock, point(1200, 0), point(0, 653)).move(Face.END, point(1200, 653))
+        assertEquals("290.46, 653", left.endAt.label())
+        assertThrows(IllegalArgumentException::class.java) {
+            left.copy(endAt = Origin(Mm("290.461"), Mm("653")))
+        }
+        val exact = stock.copy(gap = Mm("10.00025")).start()!!
+        assertEquals("2610.00025, 0", exact.endAt.label())
+        assertEquals("10.00025", exact.clearance.label())
     }
 
     @Test fun zeroGapPermitsSlidingAlongEdgesWithoutPenetration() {

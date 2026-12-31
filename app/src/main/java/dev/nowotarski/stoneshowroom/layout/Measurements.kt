@@ -7,17 +7,18 @@ import java.util.Locale
 enum class MeasureUnit(val symbol: String, private val factor: Mm) {
     MM("mm", Mm.ONE), INCH("in", Mm("25.4"));
 
-    fun format(mm: Mm, locale: Locale = Locale.getDefault(), precision: Int = 7): String {
-        val number = if (this == MM) mm else mm.divide(factor, precision, RoundingMode.HALF_UP)
+    fun format(mm: Mm, locale: Locale = Locale.getDefault()): String {
+        val number = if (this == MM) mm else mm.divide(factor, 3, RoundingMode.HALF_UP)
         return number.label().replace('.', DecimalFormatSymbols.getInstance(locale).decimalSeparator)
     }
 
     fun read(text: String, locale: Locale = Locale.getDefault()): Reading? {
-        val separator = DecimalFormatSymbols.getInstance(locale).decimalSeparator
+        val symbols = DecimalFormatSymbols.getInstance(locale)
+        if (symbols.groupingSeparator in text) return null
         val number = buildString {
             for (ch in text.trim()) {
                 when (ch) {
-                    '.', ',', separator -> if ('.' in this) return null else append('.')
+                    '.', ',', symbols.decimalSeparator -> if ('.' in this) return null else append('.')
                     else -> append(ch.digitToIntOrNull() ?: return null)
                 }
             }
@@ -26,7 +27,7 @@ enum class MeasureUnit(val symbol: String, private val factor: Mm) {
     }
 
     fun caption(point: Origin): String {
-        fun short(value: Mm) = format(value.setScale(4, RoundingMode.HALF_UP), precision = 4)
+        fun short(value: Mm) = format(value.setScale(3, RoundingMode.HALF_UP))
         return "${short(point.x)}  /  ${short(point.y)} $symbol"
     }
 }

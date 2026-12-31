@@ -65,7 +65,12 @@ data class Layout(val sizes: Sizes, val topAt: Origin, val endAt: Origin) {
     val end = Cut(endAt, sizes.drop, sizes.depth)
     private val dx = separation(top.left, top.right, end.left, end.right)
     private val dy = separation(top.front, top.back, end.front, end.back)
-    val clearance: Mm get() = root(maxOf(dx, ZERO).square() + maxOf(dy, ZERO).square())
+    val clearance: Mm
+        get() {
+            if (dx <= ZERO || dy <= ZERO) return maxOf(dx, dy)
+            val precision = maxOf(3, sizes.gap.stripTrailingZeros().scale())
+            return root(dx.square() + dy.square()).setScale(precision, RoundingMode.DOWN).stripTrailingZeros()
+        }
 
     init {
         require(listOf(top, end).all {
@@ -92,7 +97,8 @@ data class Layout(val sizes: Sizes, val topAt: Origin, val endAt: Origin) {
     private fun limit(wanted: Mm, current: Mm, stock: Mm, span: Mm, low: Mm, high: Mm, across: Mm): Mm {
         val inside = wanted.coerceIn(ZERO, stock - span)
         if (across >= sizes.gap) return inside
-        val need = root(sizes.gap.square() - maxOf(across, ZERO).square())
+        val need = if (across <= ZERO) sizes.gap
+        else root(sizes.gap.square() - across.square()).setScale(3, RoundingMode.CEILING)
         return if (current >= high) minOf(current, high + need).max(inside)
         else maxOf(current, low - span - need).min(inside)
     }

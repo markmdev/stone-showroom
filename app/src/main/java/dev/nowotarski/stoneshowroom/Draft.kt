@@ -36,8 +36,8 @@ class Draft(
     }
 
     fun edit(name: String = slab, values: Measurements = fields): Draft {
-        val unchanged = values.parse() == sizes && name.trim() == slab.trim()
-        return Draft(source, width, height, original, newId, name, unit, values, if (unchanged) positions else null)
+        val sameSizes = values.parse() == sizes
+        return Draft(source, width, height, original, newId, name, unit, values, if (sameSizes) positions else null)
     }
 
     fun convert(to: MeasureUnit) =

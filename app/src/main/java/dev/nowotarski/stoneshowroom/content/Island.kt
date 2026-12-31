@@ -87,7 +87,14 @@ fun Island(session: Appointment) {
         attachments = {
             AttachmentPanel("slab", size = boardSize) {
                 if (scene.confirming) {
-                    Confirm(session, scene, { session.save { leave() } }, { leave(scene.discarded()) })
+                    ConfirmLayout(
+                        session, ready = !session.busy && !scene.leaving, canSave = !scene.rejected,
+                        detail = if (session.saved == null) "Discard to return to the layout you brought in."
+                            else "Discard to return to your saved cuts.",
+                        save = { session.save { leave() } },
+                        discard = { leave(scene.discarded()) },
+                        keep = { scene.confirm(false) }
+                    )
                 } else {
                     Board(session, scene) { done() }
                 }
@@ -95,30 +102,6 @@ fun Island(session: Appointment) {
         }
     ) { content, attachments ->
         scene.attach(content, checkNotNull(attachments.entity("slab")), boardMeters)
-    }
-}
-
-@Composable
-private fun Confirm(session: Appointment, scene: Waterfall, save: () -> Unit, discard: () -> Unit) {
-    val ready = !session.busy && !scene.leaving
-    Column(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(paper).padding(36.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Label(session.trial?.slab.orEmpty(), 22, quiet, true)
-        Label("Save this layout?", 35, bold = true)
-        Label(
-            when {
-                session.busy -> "Saving…"
-                session.message.isNotEmpty() -> session.message
-                session.saved == null -> "Discard to return to the layout you brought in."
-                else -> "Discard to return to your saved cuts."
-            }, 20, quiet
-        )
-        Spacer(Modifier.weight(1f))
-        Action("Save", ready && !scene.rejected, true, Modifier.fillMaxWidth(), save)
-        Action("Discard changes", ready, modifier = Modifier.fillMaxWidth(), onClick = discard)
-        Action("Keep editing", ready, modifier = Modifier.fillMaxWidth()) { scene.confirm(false) }
     }
 }
 

@@ -91,6 +91,10 @@ class AppointmentTest {
         assertEquals("28.575", INCH.read("1,125", Locale.FRANCE)!!.mm!!.label())
         assertEquals("28.575", INCH.read("1.125", Locale.FRANCE)!!.mm!!.label())
         assertEquals("28.575", INCH.read("١٫١٢٥", Locale.forLanguageTag("ar-EG"))!!.mm!!.label())
+        val arabic = Locale.forLanguageTag("ar-EG")
+        assertEquals("304.8", INCH.read("٠١٢", arabic)!!.mm!!.label())
+        assertNull(INCH.read("١٫١,٢٥", arabic))
+        assertEquals("28.575", INCH.read("१.१२५", Locale.US)!!.mm!!.label())
         val us = listOf("132", "66", "99", "25.5", "36", ".25").map { INCH.read(it)!! }
         val fields = Measurements(us[0], us[1], us[2], us[3], us[4], us[5])
         val job = Draft(source, 2048, 1024, unit = INCH).edit("Kitchen", fields).job!!

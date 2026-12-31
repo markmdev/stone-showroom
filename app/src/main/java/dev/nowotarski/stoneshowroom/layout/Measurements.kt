@@ -13,9 +13,15 @@ enum class MeasureUnit(val symbol: String, private val factor: Mm) {
     }
 
     fun read(text: String, locale: Locale = Locale.getDefault()): Reading? {
-        val number = text.trim().replace(DecimalFormatSymbols.getInstance(locale).decimalSeparator, '.')
-            .replace(',', '.')
-        if (!number.matches(Regex("""\p{Nd}*(\.\p{Nd}*)?"""))) return null
+        val separator = DecimalFormatSymbols.getInstance(locale).decimalSeparator
+        val number = buildString {
+            for (ch in text.trim()) {
+                when (ch) {
+                    '.', ',', separator -> if ('.' in this) return null else append('.')
+                    else -> append(ch.digitToIntOrNull() ?: return null)
+                }
+            }
+        }
         return Reading(text, number.toBigDecimalOrNull()?.multiply(factor)?.stripTrailingZeros())
     }
 

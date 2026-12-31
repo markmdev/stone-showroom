@@ -15,7 +15,7 @@ For your own job, choose a face-up JPEG or PNG rectified and trimmed to the meas
 
 ## Build, test and install
 
-Use JDK 21, the Android SDK with platform 35, build tools 35.0.0 and platform tools, and an arm64 PICO OS 6 target. Set ANDROID_HOME to the SDK directory. The checked-in Gradle wrapper resolves the PICO BOM from the configured Volcengine repository. The first build needs network access.
+Use JDK 21, the Android SDK with platform 35, build tools 35.0.0 and platform tools, and a PICO OS 6 target (arm64-v8a headset or Mac emulator, or x86_64 Windows emulator). Set ANDROID_HOME to the SDK directory. The checked-in Gradle wrapper resolves the PICO BOM from the configured Volcengine repository. The first build needs network access.
 
 ```sh
 ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug

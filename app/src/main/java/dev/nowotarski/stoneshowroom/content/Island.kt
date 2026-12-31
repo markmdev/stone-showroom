@@ -3,15 +3,23 @@ package dev.nowotarski.stoneshowroom.content
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.panelSize
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
@@ -20,6 +28,8 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import dev.nowotarski.stoneshowroom.Appointment
+import dev.nowotarski.stoneshowroom.Draft
+import dev.nowotarski.stoneshowroom.layout.Face
 import kotlinx.coroutines.launch
 
 @Composable
@@ -31,20 +41,37 @@ fun Island(session: Appointment) {
     val panelWidth = 620.dp
     val boardSize = panelSize(panelWidth, 526.dp)
     val boardMeters = LocalPhysicalLengthConverter.current.dpToLength(panelWidth, LengthUnit.Meters)
-    var leaving by remember { mutableStateOf(false) }
-    val done: () -> Unit = {
-        if (!leaving && !session.busy && !scene.moving) {
-            scope.launch {
-                leaving = true
-                if (navigator.restoreWindowContainer("SlabDesk")) navigator.closeStage()
-                else {
-                    session.message = "Couldn’t restore the desk. Try again."
-                    leaving = false
-                }
+    fun leave(discard: Draft? = null) {
+        if (scene.leaving || !scene.ready) return
+        scene.leaving = true
+        scope.launch {
+            if (navigator.restoreWindowContainer("SlabDesk")) {
+                if (discard != null) session.edit(discard)
+                navigator.closeStage()
+            } else {
+                session.message = "Couldn’t restore the desk. Try again."
+                scene.leaving = false
             }
         }
     }
-    BackHandler(onBack = done)
+    fun done() {
+        if (scene.leaving || session.busy || !scene.ready) return
+        when {
+            scene.comparing || scene.moving -> scene.interrupt()
+            scene.confirming -> scene.confirm(false)
+            session.unchanged -> leave()
+            else -> scene.confirm(true)
+        }
+    }
+    BackHandler { done() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(scene, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) scene.interrupt()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     DisposableEffect(scene) { onDispose { scene.close() } }
     SpatialView(
         modifier = Modifier.fillMaxSize().pointerInput(scene) {
@@ -59,7 +86,18 @@ fun Island(session: Appointment) {
         },
         attachments = {
             AttachmentPanel("slab", size = boardSize) {
-                Board(session, scene, leaving, done)
+                if (scene.confirming) {
+                    ConfirmLayout(
+                        session, ready = !session.busy && !scene.leaving, canSave = !scene.rejected,
+                        detail = if (session.saved == null) "Discard to return to the layout you brought in."
+                            else "Discard to return to your saved cuts.",
+                        save = { session.save { leave() } },
+                        discard = { leave(scene.discarded()) },
+                        keep = { scene.confirm(false) }
+                    )
+                } else {
+                    Board(session, scene) { done() }
+                }
             }
         }
     ) { content, attachments ->
@@ -68,10 +106,30 @@ fun Island(session: Appointment) {
 }
 
 @Composable
-private fun Board(session: Appointment, scene: Waterfall, leaving: Boolean, done: () -> Unit) {
-    val job = session.trial ?: return
-    val saved = session.saved?.job == job
-    val enabled = scene.ready && !scene.moving && !session.busy && !leaving
+private fun Compare(scene: Waterfall, enabled: Boolean, modifier: Modifier) {
+    val active = scene.comparing
+    val background = if (active) blue else wash
+    val foreground = if (active) Color.White else if (enabled) ink else quiet.copy(alpha = .64f)
+    Box(
+        modifier.height(58.dp).clip(shape).background(background).semantics { role = Role.Button }
+            .pointerInput(scene, enabled) {
+                if (enabled) detectTapGestures(onPress = {
+                    scene.compare(true)
+                    try { tryAwaitRelease() } finally { scene.compare(false) }
+                })
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Label(if (active) "Saved view" else "Compare", 21, foreground, true)
+    }
+}
+
+@Composable
+private fun Board(session: Appointment, scene: Waterfall, done: () -> Unit) {
+    val job = session.draft?.view(scene.comparing) ?: return
+    val photo = session.photo ?: return
+    val enabled = scene.interactive && !scene.moving
+    val saved = session.unchanged
     Column(
         Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(paper).padding(24.dp),
         verticalArrangement = Arrangement.SpaceBetween
@@ -81,21 +139,24 @@ private fun Board(session: Appointment, scene: Waterfall, leaving: Boolean, done
             Label(if (scene.expanded) "Reduce  ↙" else "Enlarge  ↗", 20, green, true,
                 Modifier.clickable(enabled = enabled) { scene.expand() }.padding(8.dp))
         }
-        Plan(job.photo, job.layout, Modifier.fillMaxWidth().height(288.dp).clickable(enabled = enabled) {
+        Plan(photo, job.layout, Modifier.fillMaxWidth().height(288.dp).clickable(enabled = enabled) {
             scene.expand()
-        }, scene.holding)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Label("Top   ${job.layout.topAt.label()} mm", 19, quiet, true)
-            Label("End   ${job.layout.endAt.label()} mm", 19, amber, true)
+        }, if (scene.holding) Face.END else null)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Label("Top   ${job.unit.caption(job.layout.topAt)}", 18, blue, true, Modifier.weight(1f))
+            Label("End   ${job.unit.caption(job.layout.endAt)}", 18, amber, true, Modifier.weight(1f))
         }
         Label(when {
             session.message.isNotEmpty() -> session.message
+            scene.comparing -> "Saved cuts   /   Release to return to your trial."
             scene.holding -> "Moving the end cut"
-            else -> "Pinch the upright face and slide the grain."
+            session.saved != null && !saved -> "Hold Compare to see the saved cut."
+            else -> "↔  ↕   Pinch the upright face and slide the grain."
         }, 19, quiet)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Action(if (saved) "Saved" else "Save", enabled && !saved && !scene.rejected, true,
                 Modifier.weight(1f)) { session.save() }
+            Compare(scene, session.saved != null && (enabled || scene.comparing), Modifier.weight(1f))
             Action("Done", enabled, saved, Modifier.weight(1f), done)
         }
     }

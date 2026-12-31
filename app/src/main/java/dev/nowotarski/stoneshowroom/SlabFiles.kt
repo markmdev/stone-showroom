@@ -1,130 +1,94 @@
 package dev.nowotarski.stoneshowroom
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
+import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.AtomicFile
-import dev.nowotarski.stoneshowroom.layout.Layout
-import dev.nowotarski.stoneshowroom.layout.Mm
-import dev.nowotarski.stoneshowroom.layout.Origin
-import dev.nowotarski.stoneshowroom.layout.Sizes
-import org.json.JSONObject
-import java.io.File
-import java.io.FileNotFoundException
 import java.io.InputStream
-import java.time.ZonedDateTime
 import java.util.UUID
 import kotlin.math.roundToInt
 
+data class Photo(val source: Source, val bitmap: Bitmap, val width: Int, val height: Int) {
+    fun checkLayout(job: Job) {
+        require(source == job.source && job.layout.sizes.matches(width, height))
+    }
+}
+
 class SlabFiles(private val context: Context) {
     private val resolver = context.contentResolver
-    private val record = AtomicFile(File(context.filesDir, "choice.json"))
-
-    private fun image(key: String) = File(context.filesDir, "$key/photo")
+    val jobs = JobStore(context.filesDir)
+    private val fonts by lazy {
+        SheetFonts(
+            Typeface.createFromAsset(context.assets, "fonts/NotoSans-Regular.ttf"),
+            Typeface.createFromAsset(context.assets, "fonts/NotoSans-Bold.ttf")
+        )
+    }
 
     private fun name(uri: Uri): String? =
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }
 
-    private fun load(key: String, name: String): Photo {
+    private fun load(source: Source, limit: Int = 4096): Photo {
         var width = 0
         var height = 0
-        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(image(key))) { decoder, info, _ ->
+        val file = ImageDecoder.createSource(jobs.image(source))
+        val decoded = ImageDecoder.decodeBitmap(file) { decoder, info, _ ->
             require(info.mimeType == "image/jpeg" || info.mimeType == "image/png")
+            require(!info.isAnimated)
             width = info.size.width
             height = info.size.height
-            val scale = 4096.0 / maxOf(width, height)
-            if (scale < 1) decoder.setTargetSize((width * scale).roundToInt(), (height * scale).roundToInt())
+            val scale = limit.toDouble() / maxOf(width, height)
+            if (scale < 1) decoder.setTargetSize(
+                (width * scale).roundToInt().coerceAtLeast(1), (height * scale).roundToInt().coerceAtLeast(1)
+            )
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
         }
-        return Photo(key, name, bitmap, width, height)
+        val bitmap = if (decoded.config == Bitmap.Config.ARGB_8888) decoded
+        else checkNotNull(decoded.copy(Bitmap.Config.ARGB_8888, false))
+        return Photo(source, bitmap, width, height)
     }
 
-    private fun copy(key: String, name: String, input: InputStream): Photo {
-        val file = image(key)
-        try {
-            input.use {
-                check(file.parentFile!!.mkdirs())
+    fun open(job: Job) = load(job.source).also { it.checkLayout(job) }
+
+    fun thumbnail(source: Source) = load(source, 256).bitmap
+
+    private fun copy(source: Source, input: InputStream): Photo {
+        val file = jobs.image(source)
+        input.use {
+            file.parentFile!!.mkdirs()
+            check(file.createNewFile())
+            try {
                 file.outputStream().use { out ->
                     it.copyTo(out)
                     out.fd.sync()
                 }
+                return load(source)
+            } catch (e: Exception) {
+                file.delete()
+                file.parentFile?.delete()
+                throw e
             }
-            return load(key, name)
-        } catch (e: Exception) {
-            file.delete()
-            file.parentFile?.delete()
-            throw e
         }
     }
 
     fun sample(): Photo {
-        val key = "sample"
-        val name = "grey-field.png"
-        return if (image(key).exists()) load(key, name) else copy(key, name, context.assets.open(name))
+        val source = Source("sample", "grey-field.png")
+        return if (jobs.image(source).exists()) load(source) else copy(source, context.assets.open(source.name))
     }
 
-    fun importPhoto(uri: Uri): Photo = copy(
-        UUID.randomUUID().toString(), name(uri) ?: "Slab photo", checkNotNull(resolver.openInputStream(uri))
-    )
-
-    fun save(choice: Choice) {
-        val (job, date) = choice
-        val (id, slab, photo, layout) = job
-        val sizes = layout.sizes
-        val data = JSONObject().apply {
-            put("job", id)
-            put("slab", slab)
-            put("image", photo.key)
-            put("source", photo.name)
-            put("selected", date.toString())
-            put("unit", "mm")
-            put("width", sizes.width.toPlainString())
-            put("height", sizes.height.toPlainString())
-            put("length", sizes.length.toPlainString())
-            put("depth", sizes.depth.toPlainString())
-            put("drop", sizes.drop.toPlainString())
-            put("gap", sizes.gap.toPlainString())
-            put("tx", layout.topAt.x.toPlainString())
-            put("ty", layout.topAt.y.toPlainString())
-            put("ex", layout.endAt.x.toPlainString())
-            put("ey", layout.endAt.y.toPlainString())
-        }.toString().toByteArray()
-        val stream = record.startWrite()
-        try {
-            stream.write(data)
-            stream.fd.sync()
-            record.finishWrite(stream)
-        } catch (e: Exception) {
-            record.failWrite(stream)
-            throw e
-        }
-        check(record.readFully().contentEquals(data))
+    fun importPhoto(uri: Uri): Photo {
+        val source = Source(UUID.randomUUID().toString(), name(uri) ?: "Slab photo")
+        return copy(source, checkNotNull(resolver.openInputStream(uri)))
     }
 
-    fun read(): Choice? {
-        val bytes = try {
-            record.readFully()
-        } catch (_: FileNotFoundException) {
-            return null
-        }
-        val data = JSONObject(bytes.decodeToString())
-        fun text(key: String) = data.getString(key)
-        fun mm(key: String) = Mm(text(key))
-        require(text("unit") == "mm")
-        val photo = load(text("image"), text("source"))
-        val sizes = Sizes(mm("width"), mm("height"), mm("length"), mm("depth"), mm("drop"), mm("gap"))
-        require(sizes.matches(photo.width, photo.height))
-        val layout = Layout(sizes, Origin(mm("tx"), mm("ty")), Origin(mm("ex"), mm("ey")))
-        return Choice(Job(text("job"), text("slab"), photo, layout), ZonedDateTime.parse(text("selected")))
-    }
-
-    fun pdf(uri: Uri, choice: Choice): String {
-        checkNotNull(resolver.openOutputStream(uri, "wt")).use { writeSheet(choice, it) }
+    fun pdf(uri: Uri, choice: Choice, photo: Photo): String {
+        photo.checkLayout(choice.job)
+        checkNotNull(resolver.openOutputStream(uri, "wt")).use { writeSheet(choice, photo, fonts, it) }
         return name(uri) ?: "Layout PDF"
     }
 }

@@ -44,6 +44,7 @@ dependencies {
     implementation(libs.androidx.annotation)
     implementation(libs.androidx.appcompat)
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20250517")
     debugImplementation(libs.androidx.ui.tooling.preview)
 }
 

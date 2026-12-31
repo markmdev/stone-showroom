@@ -13,16 +13,14 @@ class LaunchActivity : SpatialLaunchActivity() {
         if (result.resultCode == RESULT_OK) result.data?.data?.let(appointment::importPhoto)
     }
     private val create = registerForActivityResult(StartActivityForResult()) { result ->
-        val choice = appointment.saved
-        if (result.resultCode == RESULT_OK && choice != null) {
-            result.data?.data?.let { appointment.writePdf(it, choice) }
-        }
+        appointment.finishExport(result.data?.data?.takeIf { result.resultCode == RESULT_OK })
     }
 
     private fun offer(action: () -> Unit) {
         try {
             action()
         } catch (_: ActivityNotFoundException) {
+            appointment.finishExport(null)
             appointment.message = "No app on this device can open this file type."
         }
     }
@@ -36,6 +34,7 @@ class LaunchActivity : SpatialLaunchActivity() {
     }
 
     fun chooseDestination(choice: Choice) = offer {
+        appointment.beginExport(choice)
         create.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/pdf"

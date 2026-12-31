@@ -11,7 +11,9 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import dev.nowotarski.stoneshowroom.layout.Cut
 import dev.nowotarski.stoneshowroom.layout.Layout
-import dev.nowotarski.stoneshowroom.layout.label
+import dev.nowotarski.stoneshowroom.layout.Face
+import dev.nowotarski.stoneshowroom.layout.MeasureUnit
+import dev.nowotarski.stoneshowroom.layout.Mm
 import java.io.OutputStream
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -23,38 +25,85 @@ private val topColor = Color.rgb(19, 62, 115)
 private val endColor = Color.rgb(168, 60, 16)
 private val picture = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
+data class SheetFonts(val regular: Typeface, val strong: Typeface)
+
 private fun Canvas.caption(
+    fonts: SheetFonts?,
     text: String, x: Float, y: Float, size: Float, color: Int = ink, bold: Boolean = false, max: Float = width.toFloat()
 ) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color
         textSize = size
-        typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        typeface = if (bold) fonts?.strong ?: Typeface.DEFAULT_BOLD else fonts?.regular ?: Typeface.DEFAULT
+        fontFeatureSettings = "'liga' 0, 'clig' 0"
+        isSubpixelText = true
     }
-    val count = paint.breakText(text, true, max, null)
-    val line = if (count < text.length) text.take((count - 2).coerceAtLeast(0)) + "…" else text
-    drawText(line, x, y, paint)
+    val measured = paint.measureText(text)
+    if (measured > max) paint.textScaleX = max / measured
+    drawText(text, x, y, paint)
 }
 
-fun Canvas.drawPlan(photo: Photo, layout: Layout?, area: RectF, detail: Float, active: Boolean = false) {
-    val w = layout?.sizes?.width?.toFloat() ?: photo.width.toFloat()
-    val h = layout?.sizes?.height?.toFloat() ?: photo.height.toFloat()
-    val scale = min(area.width() / w, area.height() / h)
-    val x = area.centerX() - w * scale / 2
-    val y = area.centerY() - h * scale / 2
-    drawBitmap(photo.bitmap, null, RectF(x, y, x + w * scale, y + h * scale), picture)
-    if (layout == null) return
+private fun Canvas.arrow(x: Float, y: Float, size: Float, degrees: Float, color: Int = ink) {
+    val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        strokeWidth = size * .14f
+        style = Paint.Style.STROKE
+    }
+    save()
+    translate(x, y)
+    rotate(degrees)
+    drawLine(0f, size/2, 0f, -size/2, pen)
+    drawPath(Path().apply {
+        moveTo(-size*.37f, -size*.10f)
+        lineTo(0f, -size*.50f)
+        lineTo(size*.37f, -size*.10f)
+    }, pen)
+    restore()
+}
 
-    fun mark(cut: Cut, top: Boolean) {
-        val box = RectF(
-            x + cut.left.toFloat() * scale, y + cut.front.toFloat() * scale,
-            x + cut.right.toFloat() * scale, y + cut.back.toFloat() * scale
-        )
+class PlanFrame(area: RectF, w: Float, h: Float) {
+    val scale = min(area.width() / w, area.height() / h)
+    private val x = area.centerX() - w * scale / 2
+    private val y = area.centerY() - h * scale / 2
+    val stock = RectF(x, y, x + w * scale, y + h * scale)
+    fun box(cut: Cut) = RectF(
+        x + cut.left.toFloat() * scale, y + cut.front.toFloat() * scale,
+        x + cut.right.toFloat() * scale, y + cut.back.toFloat() * scale
+    )
+}
+
+fun Canvas.drawPlan(
+    photo: Photo, layout: Layout?, area: RectF, detail: Float, active: Face? = null,
+    fonts: SheetFonts? = null
+): PlanFrame {
+    val frame = PlanFrame(
+        area, layout?.sizes?.width?.toFloat() ?: photo.width.toFloat(),
+        layout?.sizes?.height?.toFloat() ?: photo.height.toFloat()
+    )
+    drawBitmap(photo.bitmap, null, frame.stock, picture)
+    if (layout == null) return frame
+    if (fonts == null) {
+        save()
+        clipRect(frame.stock)
+        clipOutRect(frame.box(layout.top))
+        clipOutRect(frame.box(layout.end))
+        drawColor(0x44344641)
+        restore()
+        drawRect(frame.stock, Paint().apply {
+            style = Paint.Style.STROKE
+            color = ink
+            strokeWidth = detail * .07f
+        })
+    }
+
+    fun mark(face: Face) {
+        val top = face == Face.TOP
+        val box = frame.box(layout.cut(face))
         val color = if (top) topColor else endColor
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             this.color = Color.WHITE
-            strokeWidth = detail * if (!top && active) .55f else .31f
+            strokeWidth = detail * if (face == active) .55f else .31f
         }
         drawRect(box, stroke)
         stroke.color = color
@@ -77,16 +126,18 @@ fun Canvas.drawPlan(photo: Photo, layout: Layout?, area: RectF, detail: Float, a
         val tagX = box.left + .44f * d
         val tagY = box.bottom - .4f * d
         drawRoundRect(tagX, tagY - 1.45f*d, tagX + 4.65f*d, tagY, .27f*d, .27f*d, stroke)
-        caption(if (top) "TOP ↑" else "END ↑", tagX + .42f*d, tagY - .36f*d, d, Color.WHITE, true)
+        caption(fonts, face.name, tagX + .42f*d, tagY - .36f*d, d, Color.WHITE, true)
+        arrow(tagX + 3.75f*d, tagY - .75f*d, .86f*d, 0f, Color.WHITE)
     }
-    mark(layout.top, true)
-    mark(layout.end, false)
+    mark(Face.TOP)
+    mark(Face.END)
+    return frame
 }
 
-private fun Canvas.fold(job: Job, area: RectF) {
+private fun Canvas.fold(job: Job, photo: Photo, area: RectF) {
     val (top, end) = job.layout.let { it.top to it.end }
     val sizes = job.layout.sizes
-    val bitmap = job.photo.bitmap
+    val bitmap = photo.bitmap
     val run = top.width.toFloat() * .56f
     val rise = top.width.toFloat() * .22f
     val across = top.height.toFloat() * .89f
@@ -115,57 +166,77 @@ private fun Canvas.fold(job: Job, area: RectF) {
     project(end, seamX, seamY, 0f, down * scale)
 }
 
-fun writeSheet(choice: Choice, output: OutputStream) {
+fun writeSheet(choice: Choice, photo: Photo, fonts: SheetFonts, output: OutputStream) {
     val (job, date) = choice
-    val (id, slab, photo, layout) = job
-    val sizes = layout.sizes
+    val sizes = job.layout.sizes
+    val inches = job.unit == MeasureUnit.INCH
     val format = DateTimeFormatter.ofPattern("dd MMM yyyy  HH:mm:ss z", Locale.ENGLISH)
     val document = PdfDocument()
     try {
         val page = document.startPage(PdfDocument.PageInfo.Builder(842, 595, 1).create())
         try {
             with(page.canvas) {
+                fun text(
+                    line: String, x: Int, y: Int, size: Float, bold: Boolean = false,
+                    max: Int = 808 - x, color: Int = ink
+                ) = caption(fonts, line, x.toFloat(), y.toFloat(), size, color, bold, max.toFloat())
+
+                fun MeasureUnit.pair(a: Mm, b: Mm, separator: String) =
+                    "${format(a)}$separator${format(b)} $symbol"
+
                 val rule = Paint().apply { color = Color.rgb(182, 191, 186); strokeWidth = .7f }
-                caption("STONE SHOWROOM     /     CUSTOMER LAYOUT", 34f, 32f, 10f, ink, true)
-                caption("Slab $slab", 34f, 66f, 25f, ink, true, 490f)
-                caption("Job $id", 552f, 32f, 12f, ink, true)
-                caption("Selected   ${date.format(format)}", 552f, 51f, 10f)
-                caption("Exported   ${ZonedDateTime.now().format(format)}", 552f, 67f, 10f)
-                drawLine(34f, 81f, 808f, 81f, rule)
-                caption("Face up     ${sizes.width.label()} × ${sizes.height.label()} mm", 34f, 105f, 13f, ink, true)
-                caption("${photo.name}    ${photo.width} × ${photo.height} px", 254f, 105f, 10f, max = 270f)
-                caption("Waterfall corner", 552f, 105f, 13f, ink, true)
-                val frame = RectF(40f, 128f, 522f, 368f)
-                drawPlan(photo, layout, frame, 9.5f)
-                val scale = min(frame.width()/sizes.width.toFloat(), frame.height()/sizes.height.toFloat())
-                val ox = frame.centerX() - sizes.width.toFloat()*scale/2
-                val oy = frame.centerY() - sizes.height.toFloat()*scale/2
+                text("STONE SHOWROOM     /     CUSTOMER LAYOUT", 34, 30, 10f, true)
+                text("Slab ${job.slab}", 34, 62, 24f, true, 490)
+                text("Job ${job.id}", 552, 30, 12f, true)
+                text("Selected   ${date.format(format)}", 552, 48, 10f)
+                text("Exported   ${ZonedDateTime.now().format(format)}", 552, 63, 10f)
+                drawLine(34f, 74f, 808f, 74f, rule)
+                val metric = MeasureUnit.MM.pair(sizes.width, sizes.height, " × ")
+                val field = if (inches) "${job.unit.pair(sizes.width, sizes.height, " × ")}    /    $metric" else metric
+                text("Face up     $field", 34, 93, 12f, true, 488)
+                text("${job.source.name}    ${photo.width} × ${photo.height} px", 34, 108, 9.5f, max = 488)
+                text("Waterfall corner", 552, 93, 13f, true)
+                val frame = drawPlan(photo, job.layout, RectF(40f, 128f, 522f, 368f), 9.5f, fonts = fonts)
+                val ox = frame.stock.left
+                val oy = frame.stock.top
                 val origin = Paint().apply { color = ink; strokeWidth = 1.1f }
                 drawLine(ox - 6, oy, ox + 6, oy, origin)
                 drawLine(ox, oy - 6, ox, oy + 6, origin)
-                caption("0,0     X →", ox - 6, oy - 7, 9f, ink, true)
-                caption("Y ↓", ox - 14, oy + 17, 8f, ink, true)
-                fold(job, RectF(552f, 127f, 808f, 366f))
-                caption("↑ Front edges     ↓ Back edges     Triangles mark the mating edges", 34f, 390f, 10f)
-                caption("End runs from the joint → floor", 552f, 390f, 10f)
-                drawLine(34f, 403f, 808f, 403f, rule)
-                caption("CUT", 34f, 426f, 10f, ink, true)
-                caption("UPPER LEFT  X, Y  (mm)", 125f, 426f, 10f, ink, true)
-                caption("WIDTH × DEPTH  (mm)", 326f, 426f, 10f, ink, true)
-                caption("MITER", 490f, 426f, 10f, ink, true)
-                caption("CLEARANCE", 625f, 426f, 10f, ink, true)
-                fun line(y: Float, cut: Cut, label: String, color: Int, edge: String, gap: String) {
-                    caption(label, 34f, y, 14f, color, true)
-                    caption(cut.origin.label(), 125f, y, 13f, max = 195f)
-                    caption("${cut.width.label()} × ${cut.height.label()}", 326f, y, 13f, max = 156f)
-                    caption(edge, 490f, y, 13f)
-                    caption(gap, 625f, y, 12f, max = 180f)
+                caption(fonts, "0,0     X", ox - 6, oy - 7, 9f, ink, true)
+                arrow(ox + 34, oy - 10, 9f, 90f)
+                caption(fonts, "Y", ox - 15, oy + 15, 8f, ink, true)
+                arrow(ox - 12, oy + 24, 8f, 180f)
+                fold(job, photo, RectF(552f, 119f, 808f, 366f))
+                arrow(38f, 386f, 9f, 0f)
+                text("Front edges", 47, 390, 10f)
+                arrow(118f, 386f, 9f, 180f)
+                text("Back edges      Triangles mark the mating edges", 127, 390, 10f)
+                text("End runs from the joint", 552, 390, 10f)
+                arrow(677f, 386f, 10f, 90f)
+                text("floor", 690, 390, 10f)
+                drawLine(34f, 402f, 808f, 402f, rule)
+                text("CUT", 34, 421, 10f, true)
+                text("UPPER LEFT   X / Y", 108, 421, 10f, true)
+                text("WIDTH × DEPTH", 302, 421, 10f, true)
+                text("MITER", 493, 421, 10f, true)
+                text("CLEARANCE", 581, 421, 10f, true)
+                fun line(y: Int, cut: Cut, label: String, color: Int, edge: String, gap: String, value: Mm) {
+                    text(label, 34, y, 13f, true, color = color)
+                    text(edge, 493, y, 12f)
+                    fun measures(unit: MeasureUnit, row: Int, size: Float) {
+                        text(unit.pair(cut.left, cut.front, " / "), 108, row, size, max = 182)
+                        text(unit.pair(cut.width, cut.height, " × "), 302, row, size, max = 180)
+                        text("$gap   ${unit.format(value)} ${unit.symbol}", 581, row, size)
+                    }
+                    measures(job.unit, y, 12f)
+                    if (inches) measures(MeasureUnit.MM, y + 14, 10f)
                 }
-                line(454f, layout.top, "TOP", topColor, "Right", "Required   ${sizes.gap.label()} mm")
-                line(481f, layout.end, "END", endColor, "Left", "Actual   ${layout.clearance.label()} mm")
-                drawLine(34f, 501f, 808f, 501f, rule)
-                caption("For fabricator review", 34f, 530f, 13f, ink, true)
-                caption("Use written measurements from the upper-left origin. Check the physical template, stock and machining allowances before cutting.", 34f, 551f, 10.5f)
+                line(443, job.layout.top, "TOP", topColor, "Right", "Required", sizes.gap)
+                line(480, job.layout.end, "END", endColor, "Left", "Actual", job.layout.clearance)
+                drawLine(34f, 505f, 808f, 505f, rule)
+                text("For fabricator review", 34, 529, 13f, true)
+                if (inches) text("Inches rounded for display. Exact cut dimensions in mm.", 315, 529, 10f)
+                text("Use written measurements from the upper-left origin. Check the physical template, stock and machining allowances before cutting.", 34, 551, 10.5f)
             }
         } finally {
             document.finishPage(page)

@@ -2,7 +2,8 @@ package dev.nowotarski.stoneshowroom.layout
 
 import java.math.BigDecimal
 import java.math.BigDecimal.ZERO
-import kotlin.math.sqrt
+import java.math.MathContext
+import java.math.RoundingMode
 
 typealias Mm = BigDecimal
 
@@ -19,6 +20,8 @@ data class Origin(val x: Mm = ZERO, val y: Mm = ZERO) {
     fun label() = "${x.label()}, ${y.label()}"
 }
 
+enum class Face { TOP, END }
+
 data class Cut(val origin: Origin, val width: Mm, val height: Mm) {
     val left = origin.x
     val front = origin.y
@@ -28,7 +31,7 @@ data class Cut(val origin: Origin, val width: Mm, val height: Mm) {
 
 data class Sizes(val width: Mm, val height: Mm, val length: Mm, val depth: Mm, val drop: Mm, val gap: Mm) {
     init {
-        require(listOf(width, height, length, depth, drop).all { it > ZERO && it.toFloat().isFinite() })
+        require(listOf(width, height, length, depth, drop).all { it.toFloat() > 0 && it.toFloat().isFinite() })
         require(gap >= ZERO && gap.toFloat().isFinite())
     }
 
@@ -71,11 +74,19 @@ data class Layout(val sizes: Sizes, val topAt: Origin, val endAt: Origin) {
         require(sizes.fits(dx, dy))
     }
 
-    fun pull(from: Origin, right: Mm, up: Mm): Layout {
-        val x = limit(from.x + up, end.left, sizes.width, end.width, top.left, top.right, dy)
-        val newDx = separation(top.left, top.right, x, x + end.width)
-        val y = limit(from.y + right, end.front, sizes.height, end.height, top.front, top.back, newDx)
-        return copy(endAt = Origin(x, y))
+    fun cut(face: Face) = if (face == Face.TOP) top else end
+
+    fun pull(from: Origin, right: Mm, up: Mm): Layout =
+        move(Face.END, Origin(from.x + up, from.y + right))
+
+    fun move(face: Face, target: Origin): Layout {
+        val fixed = if (face == Face.TOP) end else top
+        val moving = cut(face)
+        val x = limit(target.x, moving.left, sizes.width, moving.width, fixed.left, fixed.right, dy)
+        val newDx = separation(fixed.left, fixed.right, x, x + moving.width)
+        val y = limit(target.y, moving.front, sizes.height, moving.height, fixed.front, fixed.back, newDx)
+        val at = Origin(x, y)
+        return if (face == Face.TOP) copy(topAt = at) else copy(endAt = at)
     }
 
     private fun limit(wanted: Mm, current: Mm, stock: Mm, span: Mm, low: Mm, high: Mm, across: Mm): Mm {
@@ -86,11 +97,7 @@ data class Layout(val sizes: Sizes, val topAt: Origin, val endAt: Origin) {
         else maxOf(current, low - span - need).min(inside)
     }
 
-    private fun root(value: Mm): Mm {
-        val estimate = sqrt(value.toDouble())
-        val result = estimate.toBigDecimal()
-        return if (result.square() >= value) result else Math.nextUp(estimate).toBigDecimal()
-    }
+    private fun root(value: Mm) = value.sqrt(MathContext(18, RoundingMode.CEILING))
 
     fun picoUv(): FloatArray {
         fun u(x: Mm) = (x.toDouble() / sizes.width.toDouble()).toFloat()

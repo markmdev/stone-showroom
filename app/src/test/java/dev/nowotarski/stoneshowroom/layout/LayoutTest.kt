@@ -83,10 +83,13 @@ class LayoutTest {
             val normal = floatArrayOf(a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0])
             assertTrue(normal[if (i < 4) 1 else 2] > 0)
         }
-        val uv = start.pull(start.endAt, Mm("190"), Mm.ZERO).uv()
-        assertArrayEquals(start.uv().copyOf(8), uv.copyOf(8), 0f)
+        val uv = start.pull(start.endAt, Mm("190"), Mm.ZERO).picoUv()
         assertArrayEquals(floatArrayOf(
-            0f, 850f/1590, 900f/3200, 850f/1590, 900f/3200, 1500f/1590, 0f, 1500f/1590
+            0f, 1f, 2600f/3200, 1f, 2600f/3200, 940f/1590, 0f, 940f/1590
+        ), uv.copyOf(8), 0f)
+        assertArrayEquals(start.picoUv().copyOf(8), uv.copyOf(8), 0f)
+        assertArrayEquals(floatArrayOf(
+            0f, 740f/1590, 900f/3200, 740f/1590, 900f/3200, 90f/1590, 0f, 90f/1590
         ), uv.copyOfRange(8, 16), 0f)
     }
 }

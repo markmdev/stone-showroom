@@ -28,12 +28,16 @@ private fun stoneMesh(layout: Layout, depth: Float, height: Float, length: Float
     val descriptor = RawMeshDescriptorBuilder().use {
         it.streamLayout(RawMeshStreamLayout(bufferSlot = 0, stride = 24))
             .streamLayout(RawMeshStreamLayout(bufferSlot = 1, stride = 8))
+            .streamLayout(RawMeshStreamLayout(bufferSlot = 2, stride = 16))
             .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.POSITION, MeshVertexAttributeType.FLOAT3))
             .streamAttribute(RawMeshStreamAttribute(
                 MeshVertexAttribute.NORMAL, MeshVertexAttributeType.FLOAT3, recordByteOffset = 12
             ))
             .streamAttribute(RawMeshStreamAttribute(
                 MeshVertexAttribute.UV0, MeshVertexAttributeType.FLOAT2, streamLayoutIndex = 1
+            ))
+            .streamAttribute(RawMeshStreamAttribute(
+                MeshVertexAttribute.COLOR, MeshVertexAttributeType.FLOAT4, streamLayoutIndex = 2
             ))
             .vertexCount(8).indexCount(indices.size).indexType(MeshIndexSizeType.UNSIGNED_SHORT)
             .isDynamic(true)
@@ -45,9 +49,11 @@ private fun stoneMesh(layout: Layout, depth: Float, height: Float, length: Float
         RawMesh.create(it).use { raw ->
             check(raw.isValid())
             val vertices = layout.vertices()
-            val uv = layout.uv()
+            val uv = layout.picoUv()
             check(raw.populateVertexBuffer(0) { it.floats(vertices) })
             check(raw.populateVertexBuffer(1) { it.floats(uv) })
+            val white = FloatArray(8 * 4) { 1f }
+            check(raw.populateVertexBuffer(2) { it.floats(white) })
             check(raw.populateIndicesBuffer { buffer ->
                 indices.forEachIndexed { index, value -> buffer.putShort(index * Short.SIZE_BYTES, value) }
                 true
@@ -216,7 +222,7 @@ class Waterfall(private val session: Appointment) : Closeable {
         pending = false
         val layout = checkNotNull(next)
         next = null
-        val uv = layout.uv()
+        val uv = layout.picoUv()
         rejected = !mesh.updateRawMeshVertexBuffer(1) { it.floats(uv) }
         if (rejected) session.message = "Couldn’t update the stone. Drag again."
         else session.show(layout)

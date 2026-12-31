@@ -92,9 +92,10 @@ data class Layout(val sizes: Sizes, val topAt: Origin, val endAt: Origin) {
         return if (result.square() >= value) result else Math.nextUp(estimate).toBigDecimal()
     }
 
-    fun uv(): FloatArray {
+    fun picoUv(): FloatArray {
         fun u(x: Mm) = (x.toDouble() / sizes.width.toDouble()).toFloat()
-        fun v(y: Mm) = (y.toDouble() / sizes.height.toDouble()).toFloat()
+        // WHY: PICO bitmap textures start at the bottom. Shop measurements start at the top.
+        fun v(y: Mm) = ((sizes.height - y).toDouble() / sizes.height.toDouble()).toFloat()
         fun Cut.corners() = floatArrayOf(
             u(left), v(front), u(right), v(front), u(right), v(back), u(left), v(back)
         )

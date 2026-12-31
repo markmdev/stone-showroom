@@ -42,6 +42,13 @@ class LayoutTest {
         assertEquals(touch, touch.pull(touch.endAt, Mm("-1"), Mm.ZERO))
     }
 
+    @Test fun decimalScaleDoesNotTurnTheSavedPositionIntoAnEdit() {
+        val same = start.pull(start.endAt, Mm("0.000"), Mm("0.000"))
+        assertEquals(start, same)
+        assertEquals(start.hashCode(), same.hashCode())
+        assertNotEquals(start, start.pull(start.endAt, Mm("0.001"), Mm.ZERO))
+    }
+
     @Test fun followsBothAxesFromOriginalGrabAndDoesNotRebaseAtTheLimit() {
         val moved = start.pull(start.endAt, Mm("255"), Mm("212.5"))
         assertEquals("212.5, 915", moved.endAt.label())

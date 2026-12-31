@@ -11,6 +11,11 @@ fun Mm.label(): String = stripTrailingZeros().toPlainString()
 private fun Mm.square() = this * this
 
 data class Origin(val x: Mm = ZERO, val y: Mm = ZERO) {
+    override fun equals(other: Any?) =
+        other is Origin && x.compareTo(other.x) == 0 && y.compareTo(other.y) == 0
+
+    override fun hashCode() = 31 * x.stripTrailingZeros().hashCode() + y.stripTrailingZeros().hashCode()
+
     fun label() = "${x.label()}, ${y.label()}"
 }
 
